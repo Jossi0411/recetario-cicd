@@ -63,3 +63,17 @@ jobs:
 
       - name: Compilar
         run: npm run build
+
+  sonar:
+    name: Análisis de calidad (SonarQube Cloud)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Análisis con SonarQube Cloud
+        uses: SonarSource/sonarqube-scan-action@v6
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
