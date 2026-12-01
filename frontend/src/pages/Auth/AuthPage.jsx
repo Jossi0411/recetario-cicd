@@ -183,7 +183,7 @@ const AuthPage = () => {
                 {/* Login */}
                 <div className="contenedor-formulario ingresar">
                     <form onSubmit={handleLogin}>
-                        <h1>Iniciar Sesion</h1>
+                        <h1>Iniciar Sesion - Version 2</h1>
                         <span>Ingresa con tu cuenta</span>
                         <input
                             type="email"
