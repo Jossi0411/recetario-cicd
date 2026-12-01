@@ -29,7 +29,7 @@ const Logout = ({ estilo }) => {
     return (
         <button
             onClick={handleLogout}
-            className={estilo ? estilo : "w-60 rounded-2xl p-1 cursor-pointer bg-red-500 text-white"}
+            className={estilo ? estilo : "w-60 rounded-2xl p-1 cursor-pointer bg-blue-500 text-white"}
         >
             Cerrar sesion
         </button>
