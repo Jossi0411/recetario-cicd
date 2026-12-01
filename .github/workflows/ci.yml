@@ -63,3 +63,69 @@ jobs:
 
       - name: Compilar
         run: npm run build
+
+  metricas:
+    name: Enviar métricas a Grafana
+    runs-on: ubuntu-latest
+    needs: [backend, frontend, sonar]
+    if: always()
+    permissions:
+      actions: read
+    steps:
+      - name: Enviar métricas del pipeline y de calidad
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GRAFANA_URL: ${{ secrets.GRAFANA_METRICS_URL }}
+          GRAFANA_USER: ${{ secrets.GRAFANA_METRICS_USER }}
+          GRAFANA_TOKEN: ${{ secrets.GRAFANA_METRICS_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_NUMBER: ${{ github.run_number }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -u
+          REPO_TAG=$(echo "$REPO" | tr '/' '_')
+          BRANCH_TAG=$(echo "$BRANCH" | tr -c 'A-Za-z0-9_.\n-' '_')
+
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" > jobs.json
+          : > lines.txt
+
+          # Métricas por job (estado y duración)
+          jq -r --arg repo "$REPO_TAG" --arg br "$BRANCH_TAG" '
+            def safe: gsub("[^A-Za-z0-9_.-]"; "_");
+            def dur: ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601));
+            .jobs[] | select(.completed_at != null) |
+            "github_job,repo=\($repo),branch=\($br),job=\(.name | safe) success=\(if .conclusion=="success" then 1 else 0 end),duration_seconds=\(dur)"
+          ' jobs.json >> lines.txt
+
+          # Métricas por paso (pruebas, lint, compilación, etc.)
+          jq -r --arg repo "$REPO_TAG" --arg br "$BRANCH_TAG" '
+            def safe: gsub("[^A-Za-z0-9_.-]"; "_");
+            def dur: ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601));
+            .jobs[] | select(.completed_at != null) | . as $j |
+            .steps[] | select(.conclusion != null and .conclusion != "skipped") |
+            "github_step,repo=\($repo),branch=\($br),job=\($j.name | safe),step=\(.name | safe) success=\(if .conclusion=="success" then 1 else 0 end),duration_seconds=\(dur)"
+          ' jobs.json >> lines.txt
+
+          # Resumen de la ejecución
+          FAILED=$(jq '[.jobs[] | select(.conclusion=="failure")] | length' jobs.json)
+          TOTAL=$(jq '[.jobs[] | select(.completed_at != null)] | length' jobs.json)
+          echo "github_run,repo=$REPO_TAG,branch=$BRANCH_TAG run_number=$RUN_NUMBER,failed_jobs=$FAILED,total_jobs=$TOTAL" >> lines.txt
+
+          # Calidad del código (SonarQube Cloud)
+          curl -s -u "$SONAR_TOKEN:" "https://sonarcloud.io/api/measures/component?component=Jossi0411_recetario-cicd&metricKeys=bugs,vulnerabilities,code_smells,duplicated_lines_density,ncloc" > sonar.json || true
+          FIELDS=$(jq -r '[.component.measures[]? | "\(.metric)=\(.value)"] | join(",")' sonar.json)
+          if [ -n "$FIELDS" ]; then
+            echo "sonar_quality,repo=$REPO_TAG $FIELDS" >> lines.txt
+          fi
+
+          echo "--- Datos a enviar ---"
+          cat lines.txt
+
+          HTTP=$(curl -s -o resp.txt -w "%{http_code}" -u "$GRAFANA_USER:$GRAFANA_TOKEN" \
+            -H "Content-Type: text/plain" --data-binary @lines.txt "$GRAFANA_URL")
+          echo "Grafana respondió con código: $HTTP"
+          cat resp.txt
+          [ "$HTTP" -lt 300 ]
